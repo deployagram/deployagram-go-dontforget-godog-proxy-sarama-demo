@@ -10,7 +10,10 @@ import (
 	"github.com/cucumber/godog"
 	"github.com/deployagram/deployagram-go-dontforget-godog-proxy-sarama-demo/dontforget"
 	"github.com/deployagram/deployagram-go-dontforget-godog-proxy-sarama-demo/internal/registry"
-	
+	godogdeployagram "github.com/deployagram/deployagram-go/godog"
+	"github.com/deployagram/deployagram-go/core"
+	"github.com/deployagram/deployagram-go/gotest"
+	kafkasarama "github.com/deployagram/deployagram-go/kafka-sarama"
 )
 
 // scenarioState is one scenario's consumer and topic.
@@ -21,7 +24,13 @@ type scenarioState struct {
 
 func initializeScenario(sc *godog.ScenarioContext) {
 	s := &scenarioState{}
-	
+	godogdeployagram.Instrument(sc, godogdeployagram.Config{
+		Name: "EmailBookSuggestionsFeatures",
+		ProxyConfig: func() map[string]string {
+			return core.Route("DontForget", "ORG_ctm_01m2zttafctbr81r36aem7z8qw:Emailer", "Emailer/email",
+				fmt.Sprintf("http://host.docker.internal:%d%s", emailer().Port(), dontforget.EmailPath))
+		},
+	})
 	sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
 		*s = scenarioState{}
 		emailer().reset()
@@ -44,7 +53,7 @@ func theEmailerIsRunning() error {
 }
 
 func (s *scenarioState) dontForgetIsReadingTheSuggestionsTopic() error {
-	s.topic = topicBase + "-" + fmt.Sprint(time.Now().UnixNano())
+	s.topic = topicBase // one exact topic per run
 	if err := createTopic(s.topic); err != nil {
 		return err
 	}
@@ -54,7 +63,9 @@ func (s *scenarioState) dontForgetIsReadingTheSuggestionsTopic() error {
 		Group:    consumerGroup,
 		Registry: registry.New(registryURL()),
 		Mailer:   dontforget.NewEmailerClient(emailerURL()),
-		
+		WrapHandler: func(h sarama.ConsumerGroupHandler) sarama.ConsumerGroupHandler {
+			return kafkasarama.NewHandler(h, gotest.Environment().Logger, "DontForget")
+		},
 	})
 	if err != nil {
 		return err
